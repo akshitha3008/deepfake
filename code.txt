@@ -1,0 +1,269 @@
+pip install adversarial-robustness-toolbox
+pip install git+[https://github.com/nottombrown/imagenet\_stubs](https://github.com/nottombrown/imagenet_stubs)
+
+# Pretrained Models 
+from keras.applications.densenet import DenseNet169, preprocess_input as densenet_preprocess_input 
+
+from keras.preprocessing import image
+
+# Load ART dependencies:
+from art.estimators.classification import KerasClassifier
+
+# Attacks 
+from art.attacks.evasion import ProjectedGradientDescent
+from art.attacks.evasion import FastGradientMethod
+from art.attacks.evasion import BasicIterativeMethod 
+from art.attacks.evasion import CarliniL2Method
+from art.attacks.evasion import DeepFool
+from art.attacks.evasion import FrameSaliencyAttack
+from art.attacks.evasion import HopSkipJump
+
+# Defenses 
+from art.defences.preprocessor import SpatialSmoothing
+from art.defences.preprocessor import FeatureSqueezing
+from art.defences.preprocessor import GaussianAugmentation
+from art.defences.preprocessor import LabelSmoothing
+
+# Install ImageNet:
+import imagenet_stubs
+from imagenet_stubs.imagenet_2012_labels import name_to_label, label_to_name
+
+import numpy as np
+from datetime import datetime 
+%matplotlib inline
+import matplotlib.pyplot as plt
+
+# Install ImageNet stubs:
+import imagenet_stubs
+from imagenet_stubs.imagenet_2012_labels import name_to_label, label_to_name
+
+import tensorflow as tf
+if tf.executing_eagerly():
+    tf.compat.v1.disable_eager_execution()
+
+tf.compat.v1.experimental.output_all_intermediates(True) 
+
+import warnings
+warnings.filterwarnings('ignore')
+
+images_list = list()
+for i, image_path in enumerate(imagenet_stubs.get_image_paths()):
+    im = image.load_img(image_path, target_size=(224, 224))
+    im = image.img_to_array(im)
+    images_list.append(im)
+    print (image_path)
+    if 'gazelle.jpg' in image_path:
+        # get unicycle index
+        gazelle_idx = i
+images = np.array(images_list)
+
+idx = gazelle_idx
+
+plt.figure(figsize=(8,8)); plt.imshow(images[idx] / 255); plt.axis('off'); plt.show()
+
+
+# This loads the pretrained DenseNet169 model:
+
+model = DenseNet169(weights='imagenet')
+
+# We need to expand the input dimension and apply the preprocessing required for DenseNet169:
+
+x = np.expand\_dims(images\[idx].copy(), axis=0)
+x = densenet\_preprocess\_input(x)
+
+# Then apply the model, determine the predicted label and confidence:
+
+pred = model.predict(x)
+label = np.argmax(pred, axis=1)\[0]
+confidence = pred\[:,label]\[0]
+
+print('Prediction:', label\_to\_name(label), '- confidence {0:.2f}'.format(confidence))
+
+from art.preprocessing.preprocessing import Preprocessor
+
+class DenseNet169Preprocessor(Preprocessor):
+
+```
+def __call__(self, x, y=None):
+    return densenet_preprocess_input(x.copy()), y
+
+def estimate_gradient(self, x, gradient):
+    return gradient[..., ::-1]
+```
+
+# Create the ART preprocessor and classifier wrapper:
+
+preprocessor = DenseNet169Preprocessor()
+classifier = KerasClassifier(clip\_values=(0, 255), model=model, preprocessing=preprocessor)
+
+# Same as for the original model, we expand the dimension of the inputs.
+
+x\_art = np.expand\_dims(images\[idx], axis=0)
+
+# Then apply the model through the classifier API, determine the predicted label and confidence:
+
+pred = classifier.predict(x\_art)
+label = np.argmax(pred, axis=1)\[0]
+confidence = pred\[:,label]\[0]
+
+print('Prediction:', label\_to\_name(label), '- confidence {0:.2f}'.format(confidence))
+
+Apply Attack (PGD)
+
+# Create the attacker:
+
+# targeted=True, eps\_step=1, eps=8, max\_iter=10
+
+adv = ProjectedGradientDescent(classifier, targeted=False, max\_iter=2, eps\_step=1, eps=4)
+
+# Low max\_iter = 2, eps = 4
+
+# Middle max\_iter = 3, eps = 8
+
+# High max\_iter = 10, eps = 8
+
+# Generate the adversarial sample:
+
+x\_art\_adv = adv.generate(x\_art)
+
+# Plot the adversarial sample (note: we swap color channels back to RGB order):
+
+# plt.figure(figsize=(8,8)); plt.imshow(x\_art\_adv\[0] / 255); plt.axis('off'); plt.show()
+
+# And apply the classifier to it:
+
+pred\_adv = classifier.predict(x\_art\_adv)
+label\_adv = np.argmax(pred\_adv, axis=1)\[0]
+confidence\_adv = pred\_adv\[:, label\_adv]\[0]
+print('Prediction:', label\_to\_name(label\_adv), '- confidence {0:.2f}'.format(confidence\_adv))
+
+### **Apply Attack (FGSM)**
+
+from art.attacks.evasion import FastGradientMethod
+
+adv = FastGradientMethod(estimator=classifier, eps=5)
+
+x\_art\_adv = adv.generate(x\_art)
+
+pred\_adv = classifier.predict(x\_art\_adv)
+label\_adv = np.argmax(pred\_adv, axis=1)\[0]
+confidence\_adv = pred\_adv\[:, label\_adv]\[0]
+print('Prediction:', label\_to\_name(label\_adv), '- confidence {0:.2f}'.format(confidence\_adv))
+
+Spatial Smoothing is applied
+ss = SpatialSmoothing(window\_size=3)
+
+x\_art\_def, \_ = ss(x\_art)
+x\_art\_adv\_def, \_ = ss(x\_art\_adv)
+
+# Compute the classifier predictions on the preprocessed inputs:
+
+pred\_def = classifier.predict(x\_art\_def)
+label\_def = np.argmax(pred\_def, axis=1)\[0]
+confidence\_def = pred\_def\[:, label\_def]\[0]
+
+pred\_adv\_def = classifier.predict(x\_art\_adv\_def)
+label\_adv\_def = np.argmax(pred\_adv\_def, axis=1)\[0]
+confidence\_adv\_def = pred\_adv\_def\[:, label\_adv\_def]\[0]
+
+# Print the predictions:
+
+print('Prediction of original sample:', label\_to\_name(label\_def), '- confidence {0:.2f}'.format(confidence\_def))
+print('Prediction of adversarial sample:', label\_to\_name(label\_adv\_def),
+'- confidence {0:.2f}'.format(confidence\_adv\_def))
+
+Prediction of original sample: gazelle - confidence 1.00
+Prediction of adversarial sample: gazelle - confidence 0.87
+
+plt.figure(figsize=(8,8)); plt.imshow(x\_art\_adv\_def\[0] / 255); plt.axis('off'); plt.show()
+
+# Plot the adversarial sample (note: we swap color channels back to RGB order):
+
+plt.figure(figsize=(8,8)); plt.imshow(x\_art\_def\[0] / 255); plt.axis('off'); plt.show()
+
+# Plot the adversarial sample (note: we swap color channels back to RGB order):
+
+plt.figure(figsize=(8,8)); plt.imshow(x\_art\_adv\_def\[0] / 255); plt.axis('off'); plt.show()
+
+Gaussian Data Augmentation is applied
+gda = GaussianAugmentation(sigma=9, augmentation=False)
+
+x\_art\_gda\_def, \_ = gda(x\_art)
+x\_art\_adv\_gda\_def, \_ = gda(x\_art\_adv)
+
+# Compute the classifier predictions on the preprocessed inputs:
+
+pred\_gda\_def = classifier.predict(x\_art\_gda\_def)
+label\_gda\_def = np.argmax(pred\_gda\_def, axis=1)\[0]
+confidence\_gda\_def = pred\_gda\_def\[:, label\_gda\_def]\[0]
+
+pred\_adv\_gda\_def = classifier.predict(x\_art\_adv\_gda\_def)
+label\_adv\_gda\_def = np.argmax(pred\_adv\_gda\_def, axis=1)\[0]
+confidence\_adv\_gda\_def = pred\_adv\_gda\_def\[:, label\_adv\_gda\_def]\[0]
+
+# Print the predictions:
+
+print('Prediction of original sample:', label\_to\_name(label\_gda\_def), '- confidence {0:.2f}'.format(confidence\_gda\_def))
+print('Prediction of adversarial sample:', label\_to\_name(label\_adv\_gda\_def),
+'- confidence {0:.2f}'.format(confidence\_adv\_gda\_def))
+
+Prediction of original sample: gazelle - confidence 1.00
+Prediction of adversarial sample: impala, Aepyceros melampus - confidence 0.92
+
+Feature Squeezing
+fs = FeatureSqueezing(bit\_depth=3, clip\_values=(0, 255))
+x\_art\_fs\_def, \_ = fs(x\_art)
+x\_art\_adv\_fs\_def, \_ = fs(x\_art\_adv)
+pred\_fs\_def = classifier.predict(x\_art\_fs\_def)
+label\_fs\_def = np.argmax(pred\_fs\_def, axis=1)\[0]
+confidence\_fs\_def = pred\_fs\_def\[:, label\_fs\_def]\[0]
+
+pred\_adv\_fs\_def = classifier.predict(x\_art\_adv\_fs\_def)
+label\_adv\_fs\_def = np.argmax(pred\_adv\_fs\_def, axis=1)\[0]
+confidence\_adv\_fs\_def = pred\_adv\_fs\_def\[:, label\_adv\_fs\_def]\[0]
+
+# Print the predictions:
+
+print('Prediction of original sample:', label\_to\_name(label\_fs\_def), '- confidence {0:.2f}'.format(confidence\_fs\_def))
+print('Prediction of adversarial sample:', label\_to\_name(label\_adv\_fs\_def),
+'- confidence {0:.2f}'.format(confidence\_adv\_fs\_def))
+
+Prediction of original sample: gazelle - confidence 1.00
+Prediction of adversarial sample: gazelle - confidence 0.78
+
+# Plot the adversarial sample (note: we swap color channels back to RGB order):
+
+plt.figure(figsize=(8,8)); plt.imshow(x\_art\_adv\_fs\_def\[0] / 255); plt.axis('off'); plt.show()
+
+Combine Feature Squeezing and Gaussian Data Augmentation
+fs = FeatureSqueezing(bit\_depth=3, clip\_values=(0, 255)) # Strength = high
+gda = GaussianAugmentation(sigma=9, augmentation=False) # Strength = high
+x\_art\_fs\_def, \_ = fs(x\_art)
+x\_art\_fs\_gda\_def, \_ = gda(x\_art\_fs\_def)
+
+x\_art\_adv\_fs\_def, \_ = fs(x\_art\_adv)
+x\_art\_adv\_fs\_gda\_def, \_ = gda(x\_art\_adv\_fs\_def)
+
+pred\_fs\_gda\_def = classifier.predict(x\_art\_fs\_gda\_def)
+label\_fs\_gda\_def = np.argmax(pred\_fs\_gda\_def, axis=1)\[0]
+confidence\_fs\_gda\_def = pred\_fs\_gda\_def\[:, label\_fs\_gda\_def]\[0]
+
+pred\_adv\_fs\_gda\_def = classifier.predict(x\_art\_adv\_fs\_gda\_def)
+label\_adv\_fs\_gda\_def = np.argmax(pred\_adv\_fs\_gda\_def, axis=1)\[0]
+confidence\_adv\_fs\_gda\_def = pred\_adv\_fs\_gda\_def\[:, label\_adv\_fs\_gda\_def]\[0]
+
+# Plot the adversarial sample (note: we swap color channels back to RGB order):
+
+plt.figure(figsize=(8,8)); plt.imshow(x\_art\_fs\_def\[0] / 255); plt.axis('off'); plt.show()
+
+# Plot the adversarial sample (note: we swap color channels back to RGB order):
+
+plt.figure(figsize=(8,8)); plt.imshow(x\_art\_adv\_fs\_gda\_def\[0] / 255); plt.axis('off'); plt.show()
+
+# Print the predictions:
+
+print('Prediction of original sample:', label\_to\_name(label\_fs\_gda\_def), '- confidence {0:.2f}'.format(confidence\_fs\_gda\_def))
+print('Prediction of adversarial sample:', label\_to\_name(label\_adv\_fs\_gda\_def),
+'- confidence {0:.2f}'.format(confidence\_adv\_fs\_gda\_def))
+
+can you explain in more detail with this code
